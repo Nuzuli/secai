@@ -1,36 +1,45 @@
 ---
-name: Feature request
-about: Suggest a new detection capability, tool, or improvement
-title: "[feature] "
+name: New detection request
+about: Ask for a new detection skill or offline triage tool (or another improvement)
+title: "[detection] "
 labels: enhancement
 assignees: ""
 ---
 
-**What capability is missing?**
+**What should secai detect?**
 
-<!-- One paragraph. What question would a new tool/skill answer? -->
+<!-- One paragraph. Name the weakness, misconfiguration or indicator,
+     and the question the new skill/tool would answer. -->
 
-**Is your feature request related to a problem?**
+**Skill or tool?**
 
-<!-- e.g. "I triage Zeek logs X and always end up doing Y by hand" -->
+<!-- - skill (`skills/`): checks a live target, request-based, budgeted
+     - tool (`tools/`): analyses an artefact offline (logs, exports,
+       configs, binaries) with zero network
+     Most requests fit an offline tool. If yours needs live requests,
+     say why an offline variant would not work. -->
 
-**Proposed input → mechanism → output**
+**Evidence in → decision → findings out**
 
-<!-- secai tools follow the shape: what evidence comes in, what
-     deterministic mechanism decides, what findings.json comes out.
-     If your idea needs live probing, say why an offline variant
-     wouldn't work — most should be offline-first. -->
+<!-- What input does it read, what fixed rule decides, and what does a
+     finding row look like? Which level could it reach (L1 lead only, or
+     L3+ with a proof)? -->
 
-**Deterministic core?**
+**Sample input (redacted)**
 
-<!-- Can the decision be expressed as fixed rules over the input?
-     Heuristics welcome, but point out which parts are judgment. -->
+<!-- A minimal example that SHOULD fire. Remove hostnames, IPs,
+     credentials and personal data. -->
 
-**Prior art**
+**False-positive control**
 
-<!-- Existing tools/skills this overlaps with, and how the new one
-     differs (check `tools/`, `skills/registry.json`). -->
+<!-- A lookalike input that must NOT fire (a hardened config, a patched
+     version, a benign tool). Every new detection ships with one. -->
+
+**References**
+
+<!-- Advisory, CVE, vendor doc, ATT&CK technique, or prior art in other
+     tools. Check `skills/registry.json` and `tools/` for overlap first. -->
 
 **Willing to contribute it?**
 
-<!-- PRs welcome — see CONTRIBUTING.md and the PR checklist. -->
+<!-- PRs welcome: see CONTRIBUTING.md. -->

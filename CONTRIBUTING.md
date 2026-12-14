@@ -110,6 +110,20 @@ FP reports are first-class: open one with the
 including the input (redacted) and the row it produced. Each one becomes
 an FP-control test.
 
+## Issues, labels and review
+
+- Use the issue templates: **bug report**, **false positive**, or
+  **new detection request**. Security issues in secai itself go through
+  [SECURITY.md](.github/SECURITY.md), never a public issue.
+- Labels in use: `bug`, `enhancement`, `good first issue` (small and
+  self-contained, with the files to touch named in the issue),
+  `help wanted`, `documentation`.
+- Want to work on an issue? Comment on it first so two people don't
+  build the same thing.
+- PRs are reviewed against the contracts above. CI (`.github/workflows/ci.yml`)
+  runs the full suite, coverage, and a Docker smoke test of the Rust core
+  on every pull request and every push to `main`.
+
 ## License
 
 Contributions fall under the [LICENSE](LICENSE.md) (PolyForm NC): free for

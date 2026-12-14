@@ -7,6 +7,8 @@ as the compatibility signal.
 
 ## [Unreleased]
 
+## [v0.3.0] — 2026-12-01
+
 ### Added — wave-16 agent credential guard (1 tool, 238 -> 239 tools) + promo film
 
 - `tools/agent_cred_guard.py` — answers "does this AI coding tool read
@@ -123,6 +125,8 @@ by any of them; outputs are leads with locations and fixes.
   FP-control twin for every tool); `tests/test_zeroday_defense.py`.
 - Doc-truth test widened ("N offline tools", QUICKSTART) — it caught
   three stale counts written in wave-12.
+
+## [v0.2.0] — 2026-11-20
 
 ### Fixed — wave-12 follow-up: order-dependent test failure (no count change)
 
