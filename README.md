@@ -141,6 +141,47 @@ python secai.py                                            # list all modes
 
 Full prerequisites: [docs/INSTALL.md](docs/INSTALL.md).
 
+## secai in practice
+
+secai is young and has few users so far. I (the maintainer) use it for my
+own security research and upstream detection work. Its rules are the same
+ones I apply before reporting anything: a lead is not a finding until it is
+proven, every detection ships with a control that must not fire, and every
+candidate is checked for duplicates first (`tools/antidup_check.py`).
+
+**Example: GitHub Security Advisory
+[GHSA-p8r7-xv6q-xg48](https://github.com/L3MON4D3/LuaSnip/security/advisories/GHSA-p8r7-xv6q-xg48)**
+(LuaSnip, High, CVSS 8.8, published 2026-12-09, credited reporter
+`maulanawirawan`). LuaSnip's docs workflow ran pull-request code in a
+privileged `pull_request_target` context.
+
+- `tools/gha_workflow_audit.py` flags that workflow as a `pr-target-trigger`
+  lead, together with five unpinned actions.
+- It reports nothing on the fixed workflow.
+- The lead was then proven by hand in my own repository before it was
+  reported, which is the lead-to-proof flow secai is built around.
+
+You can reproduce the tool's part:
+
+```bash
+curl -sO https://raw.githubusercontent.com/L3MON4D3/LuaSnip/4714785287f47c4eb21243c455a765dff68a47e7/.github/workflows/push.yaml
+python tools/gha_workflow_audit.py --file push.yaml --out before.json   # exit 1: 1 pr-target-trigger + 5 unpinned-action
+curl -s -o fixed.yaml https://raw.githubusercontent.com/L3MON4D3/LuaSnip/fc5c6d637762d492c2313f09000b3ccd8c8f840f/.github/workflows/push.yaml
+python tools/gha_workflow_audit.py --file fixed.yaml --out after.json   # exit 0: no findings
+```
+
+**Upstream detection work.** The same rules guide my contributions to
+other projects: more than 100 merged pull requests in
+[nuclei-templates](https://github.com/projectdiscovery/nuclei-templates),
+ProjectDiscovery tools, [Sigma](https://github.com/SigmaHQ/sigma),
+[Splunk security_content](https://github.com/splunk/security_content) and
+[Azure Sentinel](https://github.com/Azure/Azure-Sentinel)
+([list](https://github.com/search?q=author%3Amaulanawirawan+is%3Apr+is%3Amerged+-user%3Amaulanawirawan+-user%3Aastherontechnologies&type=pullrequests)).
+I am a contributor to those projects, not a maintainer.
+
+Using secai on your own project? Open an issue and tell me what worked and
+what didn't. Real-world feedback is what the roadmap needs most.
+
 ## Safety
 
 secai is for **authorized targets only**: your own systems, a local lab,
