@@ -155,8 +155,10 @@ candidate is checked for duplicates first (`tools/antidup_check.py`).
 `maulanawirawan`). LuaSnip's docs workflow ran pull-request code in a
 privileged `pull_request_target` context.
 
-- `tools/gha_workflow_audit.py` flags that workflow as a `pr-target-trigger`
-  lead, together with five unpinned actions.
+- `tools/gha_workflow_audit.py` flags that workflow with two high
+  `pr-target-checkout-head` leads (the `repository:` and `ref:` lines that
+  check out pull-request code), a `pr-target-trigger` lead, and five
+  unpinned actions.
 - It reports nothing on the fixed workflow.
 - The lead was then proven by hand in my own repository before it was
   reported, which is the lead-to-proof flow secai is built around.
@@ -165,7 +167,7 @@ You can reproduce the tool's part:
 
 ```bash
 curl -sO https://raw.githubusercontent.com/L3MON4D3/LuaSnip/4714785287f47c4eb21243c455a765dff68a47e7/.github/workflows/push.yaml
-python tools/gha_workflow_audit.py --file push.yaml --out before.json   # exit 1: 1 pr-target-trigger + 5 unpinned-action
+python tools/gha_workflow_audit.py --file push.yaml --out before.json   # exit 1: 2 pr-target-checkout-head (high), 1 pr-target-trigger, 5 unpinned-action
 curl -s -o fixed.yaml https://raw.githubusercontent.com/L3MON4D3/LuaSnip/fc5c6d637762d492c2313f09000b3ccd8c8f840f/.github/workflows/push.yaml
 python tools/gha_workflow_audit.py --file fixed.yaml --out after.json   # exit 0: no findings
 ```
@@ -181,6 +183,38 @@ I am a contributor to those projects, not a maintainer.
 
 Using secai on your own project? Open an issue and tell me what worked and
 what didn't. Real-world feedback is what the roadmap needs most.
+
+## GitHub Action
+
+The workflow audit is also a GitHub Action. Add it to any repository to
+check its workflows on every pull request:
+
+```yaml
+name: workflow audit
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  secai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: maulanawirawan/secai@v0.4.0
+        with:
+          fail-on: high   # high | medium | none
+```
+
+Findings appear as annotations on the changed workflow lines and as a
+table in the job summary. `high` covers pull-request code checked out in
+a `pull_request_target` job, script injection and `write-all` tokens;
+`medium` adds unpinned actions, secrets in shell commands and the general
+`pull_request_target` pattern. Every finding is a lead to verify, not a
+proven vulnerability. The action needs nothing but the runner's Python.
+secai's own CI runs it on this repository.
+
+The action is covered by the same license as the rest of secai
+(PolyForm Noncommercial): free for open-source and other noncommercial
+use. For use in a commercial setting, please ask first.
 
 ## Safety
 

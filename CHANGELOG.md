@@ -7,6 +7,22 @@ as the compatibility signal.
 
 ## [Unreleased]
 
+### Added — GitHub Action for the workflow audit (no count change)
+
+- `action.yml` (composite): runs `tools/gha_workflow_audit.py` on a
+  repository's workflows, posts annotations and a job-summary table,
+  and fails on `high` by default (`fail-on: high | medium | none`).
+- `gha_workflow_audit`: new `pr-target-checkout-head` check (high) for
+  `pull_request_target` jobs that check out pull-request code (the
+  pattern behind GHSA-p8r7-xv6q-xg48); `--annotate` and `--summary`
+  outputs; English messages; `uses:` lines with a trailing comment are
+  now checked (they were skipped before).
+- CI: actions pinned to commit SHAs; new `workflow-audit` job runs the
+  action on this repository and expects zero findings.
+- Tests: `tests/test_gha_workflow_audit.py` (checkout-head, two
+  FP-controls, annotation escaping, summary, trailing comments).
+
+
 ## [v0.3.0] — 2026-12-01
 
 ### Added — wave-16 agent credential guard (1 tool, 238 -> 239 tools) + promo film

@@ -32,6 +32,14 @@ def test_unpinned_tag():
     assert f["severity"] == "medium"
 
 
+def test_trailing_comment_still_checked():
+    # `uses: x@v4  # comment` was skipped entirely before (false negative)
+    res = _audit("      - uses: actions/checkout@v4  # pinned later\n")
+    assert "unpinned-action" in _checks(res)
+    res = _audit(f"      - uses: actions/checkout@{SHA}  # v4\n")
+    assert res[0] == []
+
+
 def test_unpinned_branch_high():
     res = _audit("- uses: evil/action@main\n")
     assert "unpinned-action-branch" in _checks(res)
@@ -111,6 +119,80 @@ def test_pr_trigger_without_run_clean():
     assert "pr-target-trigger" not in _checks(res)
 
 
+PR_TARGET_HEAD = """on:
+  pull_request_target:
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@{sha}
+        with:
+          repository: ${{{{ github.event.pull_request.head.repo.full_name }}}}
+          ref: ${{{{ github.head_ref }}}}
+      - run: make docs
+"""
+
+
+def test_pr_target_checkout_head_high():
+    res = _audit(PR_TARGET_HEAD.format(sha=SHA))
+    hits = [f for f in res[0] if f["check"] == "pr-target-checkout-head"]
+    assert [f["line"] for f in hits] == [9, 10]
+    assert all(f["severity"] == "high" for f in hits)
+
+
+def test_pr_target_checkout_base_not_high():
+    # FP-control: pull_request_target that checks out the BASE repo
+    yml = ("on:\n  pull_request_target:\njobs:\n  x:\n    steps:\n"
+           f"      - uses: actions/checkout@{SHA}\n"
+           "      - run: ./label.sh\n")
+    res = _audit(yml)
+    assert "pr-target-checkout-head" not in _checks(res)
+    assert "pr-target-trigger" in _checks(res)
+
+
+def test_pull_request_head_ref_not_flagged():
+    # FP-control: plain pull_request runs without the target's secrets
+    yml = ("on: pull_request\njobs:\n  x:\n    steps:\n"
+           f"      - uses: actions/checkout@{SHA}\n"
+           "        with:\n"
+           "          ref: ${{ github.event.pull_request.head.sha }}\n"
+           "      - run: make test\n")
+    res = _audit(yml)
+    assert "pr-target-checkout-head" not in _checks(res)
+
+
+def test_annotations_format_and_escaping():
+    lines = gha.annotations([
+        {"check": "pr-target-checkout-head", "severity": "high",
+         "file": "a,b:c.yml", "line": 9, "detail": "x%y\nz"},
+        {"check": "pr-target-trigger", "severity": "medium",
+         "file": "w.yml", "line": 0, "detail": "lead"},
+    ])
+    assert lines[0] == ("::error file=a%2Cb%3Ac.yml,line=9,"
+                        "title=secai pr-target-checkout-head::x%25y%0Az")
+    assert lines[1] == "::warning file=w.yml,title=secai pr-target-trigger::lead"
+
+
+def test_annotate_and_summary_end_to_end(tmp_path):
+    d = tmp_path / "workflows"
+    d.mkdir()
+    (d / "docs.yml").write_text(PR_TARGET_HEAD.format(sha=SHA),
+                                encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    summary.write_text("existing\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS / "gha_workflow_audit.py"),
+         "--dir", str(d), "--annotate", "--fail-on", "high",
+         "--summary", str(summary)],
+        capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert proc.stdout.count("::error ") == 2
+    assert "::warning " in proc.stdout and "{" not in proc.stdout
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("existing\n### secai workflow audit")
+    assert "`pr-target-checkout-head`" in text
+
+
 # ------------------------------------------------------- secret
 def test_secret_in_run():
     res = _audit("      run: curl -H \"Auth: ${{ secrets.TOKEN }}\" "
@@ -134,7 +216,7 @@ def test_empty_dir_exit2(tmp_path):
         [sys.executable, str(TOOLS / "gha_workflow_audit.py"),
          "--dir", str(d)],
         capture_output=True, text=True)
-    assert proc.returncode == 2 and "nol file" in proc.stderr
+    assert proc.returncode == 2 and "no .yml" in proc.stderr
 
 
 def test_no_args_exit2():

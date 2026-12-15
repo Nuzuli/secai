@@ -28,6 +28,11 @@ Cek:
                                 punya run: — pola pwn-request; perlu
                                 verifikasi manual apakah checkout PR
                                 head dieksekusi.
+  pr-target-checkout-head (high): workflow pull_request_target yang
+                                men-checkout kode PR (ref/repository
+                                dari pull_request.head, head_ref, atau
+                                refs/pull/) — kode penyerang jalan dgn
+                                token & secret repo target.
   secret-in-run      (medium) : ${{ secrets.* }} diinterpolasi langsung
                                 ke shell (risiko bocor via echo/ps/
                                 error message); pola aman = mapping
@@ -38,9 +43,15 @@ Fail-closed: --dir/--file tidak ada, atau NOL file .yml/.yaml ditemukan
 
 Exit: 0 bersih; 1 ada temuan >= --fail-on (default medium); 2 error.
 
+GitHub Actions: --annotate mencetak workflow command (::error/::warning
+per temuan, tampil di tab PR "Files changed"); --summary FILE menulis
+tabel Markdown (mis. $GITHUB_STEP_SUMMARY). Dipakai oleh action.yml di
+root repo.
+
 Pemakaian:
   python tools/gha_workflow_audit.py --dir .github/workflows
   python tools/gha_workflow_audit.py --file wf.yml --fail-on high
+  python tools/gha_workflow_audit.py --dir .github/workflows --annotate
 """
 from __future__ import annotations
 
@@ -53,12 +64,17 @@ from pathlib import Path
 SCHEMA = "secai.gha-workflow-audit/1"
 MAX_FILE_BYTES = 1 * 1024 * 1024
 
-_USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*$")
+_USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(?:#.*)?$")
 _RUN_INLINE_RE = re.compile(r"^\s*(?:-\s+)?run:\s*(\S.*?)?\s*$")
 _PERM_RE = re.compile(r"^\s*permissions:\s*(\S.*)?$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.I)
 _INJECT_RE = re.compile(r"\$\{\{\s*github\.(event|head_ref)", re.I)
 _SECRET_RE = re.compile(r"\$\{\{\s*secrets\.", re.I)
+# ref:/repository: yang menunjuk ke kode PR (bukan base repo)
+_PR_HEAD_RE = re.compile(
+    r"^\s*(?:-\s+)?(?:ref|repository):\s*.*("
+    r"github\.event\.pull_request\.head\.|github\.head_ref|"
+    r"refs/pull/)", re.I)
 _BRANCH_RE = re.compile(
     r"^(refs/heads/|main$|master$|develop$|dev$|release)", re.I)
 _LOCAL_ACT = (".", "docker://")
@@ -74,6 +90,7 @@ def audit_workflow(text: str, rel: str) -> tuple[list[dict],
     has_run = any("run:" in ln for ln in lines)
     has_pr_target = "pull_request_target" in "\n".join(lines)
 
+    head_lines: list[int] = []
     run_indent = -1
     run_content_indent: "int | None" = None
     in_run_block = False
@@ -96,16 +113,18 @@ def audit_workflow(text: str, rel: str) -> tuple[list[dict],
                 findings.append({
                     "check": "script-injection", "severity": "high",
                     "file": rel, "line": idx,
-                    "detail": "ekspresi github.event/head_ref "
-                              "diinterpolasi ke shell dalam blok run "
-                              "(kontrol penyerang) — kutip dgn env:",
+                    "detail": "github.event/head_ref expression "
+                              "interpolated into a shell run block "
+                              "(attacker-controlled); pass it through "
+                              "env: instead",
                 })
             if _SECRET_RE.search(content):
                 findings.append({
                     "check": "secret-in-run", "severity": "medium",
                     "file": rel, "line": idx,
-                    "detail": "${{ secrets.* }} diinterpolasi langsung "
-                              "ke shell (risiko bocor ke log/ps)",
+                    "detail": "${{ secrets.* }} interpolated directly "
+                              "into the shell (can leak via logs/ps); "
+                              "pass it through env: instead",
                 })
             continue
 
@@ -121,18 +140,24 @@ def audit_workflow(text: str, rel: str) -> tuple[list[dict],
                 findings.append({
                     "check": "script-injection", "severity": "high",
                     "file": rel, "line": idx,
-                    "detail": "ekspresi github.event/head_ref "
-                              "diinterpolasi ke shell dalam run: "
-                              "(kontrol penyerang) — kutip dgn env:",
+                    "detail": "github.event/head_ref expression "
+                              "interpolated into an inline run: "
+                              "(attacker-controlled); pass it through "
+                              "env: instead",
                 })
             if _SECRET_RE.search(value):
                 findings.append({
                     "check": "secret-in-run", "severity": "medium",
                     "file": rel, "line": idx,
-                    "detail": "${{ secrets.* }} diinterpolasi langsung "
-                              "ke shell (risiko bocor ke log/ps)",
+                    "detail": "${{ secrets.* }} interpolated directly "
+                              "into the shell (can leak via logs/ps); "
+                              "pass it through env: instead",
                 })
             continue
+
+        # ---- checkout of PR code (dinilai di akhir, butuh trigger) ----
+        if _PR_HEAD_RE.match(line):
+            head_lines.append(idx)
 
         # ---- uses: ----
         m = _USES_RE.match(line)
@@ -150,8 +175,8 @@ def audit_workflow(text: str, rel: str) -> tuple[list[dict],
                         "check": "unpinned-action" +
                                  ("-branch" if sev == "high" else ""),
                         "severity": sev, "file": rel, "line": idx,
-                        "detail": f"{ref} — ref '{ver}' bukan SHA "
-                                  "40-hex (mutable)",
+                        "detail": f"{ref}: ref '{ver}' is not a "
+                                  "40-hex commit SHA (mutable)",
                     })
             continue
 
@@ -161,39 +186,90 @@ def audit_workflow(text: str, rel: str) -> tuple[list[dict],
             findings.append({
                 "check": "permissions-write-all", "severity": "high",
                 "file": rel, "line": idx,
-                "detail": "permissions: write-all — GITHUB_TOKEN "
-                          "menulis seluruh repo",
+                "detail": "permissions: write-all gives "
+                          "GITHUB_TOKEN write access to the whole repo",
             })
             continue
 
+    if has_pr_target:
+        for ln in head_lines:
+            findings.append({
+                "check": "pr-target-checkout-head", "severity": "high",
+                "file": rel, "line": ln,
+                "detail": "pull_request_target workflow checks out "
+                          "pull-request code (head ref/repo); anything "
+                          "it runs gets the target repo's token and "
+                          "secrets",
+            })
     if has_pr_target and has_run:
         findings.append({
             "check": "pr-target-trigger", "severity": "medium",
             "file": rel, "line": 0,
-            "detail": "trigger pull_request_target + step run: dalam "
-                      "file yang sama — pola pwn-request; verifikasi "
-                      "manual: apakah checkout PR head dieksekusi?",
+            "detail": "pull_request_target trigger and run: steps in "
+                      "the same file (pwn-request pattern); verify by "
+                      "hand whether pull-request code is executed",
         })
-    notes.append("scanner baris-basis, bukan parser YAML penuh — "
-                 "konstruksi tidak lazim bisa lolos; lead perlu "
-                 "verifikasi manusia")
+    notes.append("line-based scanner, not a full YAML parser: unusual "
+                 "constructs can slip through; every finding is a "
+                 "lead for a human to verify")
     return findings, notes
+
+
+def _gh_escape(value: str, prop: bool = False) -> str:
+    """Escape untuk GitHub workflow command (data / properti)."""
+    value = (value.replace("%", "%25").replace("\r", "%0D")
+             .replace("\n", "%0A"))
+    if prop:
+        value = value.replace(":", "%3A").replace(",", "%2C")
+    return value
+
+
+def annotations(findings: list[dict]) -> list[str]:
+    """Temuan -> baris ::error/::warning (high = error, medium = warning)."""
+    out = []
+    for f in findings:
+        level = "error" if f["severity"] == "high" else "warning"
+        props = [f"file={_gh_escape(f['file'], True)}"]
+        if f.get("line"):
+            props.append(f"line={f['line']}")
+        props.append(f"title={_gh_escape('secai ' + f['check'], True)}")
+        out.append(f"::{level} {','.join(props)}::"
+                   f"{_gh_escape(f['detail'])}")
+    return out
+
+
+def summary_markdown(findings: list[dict], scanned: int) -> str:
+    """Tabel Markdown utk $GITHUB_STEP_SUMMARY."""
+    lines = ["### secai workflow audit", "",
+             f"{scanned} workflow file(s) scanned, "
+             f"{len(findings)} finding(s). Every finding is a lead to "
+             "verify, not a proven vulnerability.", ""]
+    if findings:
+        lines += ["| Severity | Check | File | Line | Detail |",
+                  "|---|---|---|---|---|"]
+        for f in sorted(findings, key=lambda x: (
+                x["severity"] != "high", x["file"], x["line"])):
+            detail = f["detail"].replace("|", "\\|")
+            lines.append(f"| {f['severity']} | `{f['check']}` | "
+                         f"`{f['file']}` | {f['line'] or '-'} | "
+                         f"{detail} |")
+    return "\n".join(lines) + "\n"
 
 
 def _iter_files(args: argparse.Namespace) -> list[Path]:
     if args.file:
         p = Path(args.file)
         if not p.exists():
-            raise FileNotFoundError(f"{args.file}: tidak ada")
+            raise FileNotFoundError(f"{args.file}: not found")
         return [p]
     d = Path(args.dir)
     if not d.is_dir():
-        raise FileNotFoundError(f"{args.dir}: bukan direktori")
+        raise FileNotFoundError(f"{args.dir}: not a directory")
     files = sorted(p for p in d.iterdir()
                    if p.suffix.lower() in (".yml", ".yaml")
                    and p.is_file())
     if not files:
-        raise FileNotFoundError(f"{args.dir}: nol file .yml/.yaml")
+        raise FileNotFoundError(f"{args.dir}: no .yml/.yaml files")
     return files
 
 
@@ -207,7 +283,15 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--fail-on", choices=["medium", "high"],
                     default="medium")
     ap.add_argument("--out", help="tulis hasil JSON ke file ini")
+    ap.add_argument("--annotate", action="store_true",
+                    help="cetak anotasi GitHub Actions (::error / "
+                         "::warning) alih-alih JSON di stdout")
+    ap.add_argument("--summary", help="tulis ringkasan Markdown ke file "
+                                      "ini (di-append), mis. "
+                                      "$GITHUB_STEP_SUMMARY")
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if not args.dir and not args.file:
         print("ERROR: wajib --dir atau --file", file=sys.stderr)
         return 2
@@ -253,8 +337,14 @@ def main(argv: "list[str] | None" = None) -> int:
                      indent=2)
     if args.out:
         Path(args.out).write_text(out + "\n", encoding="utf-8")
-    else:
+    if args.annotate:
+        for line in annotations(findings):
+            print(line)
+    elif not args.out:
         print(out)
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as fh:
+            fh.write(summary_markdown(findings, scanned))
     gate = order[args.fail_on]
     hit = any(order[f["severity"]] <= gate for f in findings)
     return 1 if hit else 0

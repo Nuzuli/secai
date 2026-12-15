@@ -1,0 +1,51 @@
+name: secai workflow audit
+description: >-
+  Flags risky GitHub Actions workflows as leads: pull_request_target jobs that
+  check out pull-request code, script injection, secrets in shell, write-all
+  tokens and unpinned actions. Offline, standard-library Python only.
+author: maulanawirawan
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: Directory of workflow files to scan.
+    default: .github/workflows
+  fail-on:
+    description: >-
+      Fail the job when a finding is at or above this severity: high, medium,
+      or none (report only, never fail).
+    default: high
+
+outputs:
+  findings:
+    description: Number of findings (leads) reported.
+    value: ${{ steps.audit.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        SECAI_PATH: ${{ inputs.path }}
+        SECAI_FAIL_ON: ${{ inputs.fail-on }}
+        SECAI_TOOL: ${{ github.action_path }}/tools/gha_workflow_audit.py
+      run: |
+        set +e
+        py=python3
+        command -v python3 >/dev/null 2>&1 || py=python
+        case "$SECAI_FAIL_ON" in
+          high|medium) gate="$SECAI_FAIL_ON" ;;
+          none) gate=high ;;
+          *) echo "::error title=secai::fail-on must be high, medium or none"; exit 2 ;;
+        esac
+        report="${RUNNER_TEMP:-/tmp}/secai-workflow-audit.json"
+        "$py" "$SECAI_TOOL" --dir "$SECAI_PATH" --fail-on "$gate" \
+          --annotate --summary "$GITHUB_STEP_SUMMARY" --out "$report"
+        rc=$?
+        n=$("$py" -c 'import json,sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["findings"]))' "$report" 2>/dev/null || echo 0)
+        echo "findings=$n" >> "$GITHUB_OUTPUT"
+        if [ "$rc" = 1 ] && [ "$SECAI_FAIL_ON" = none ]; then rc=0; fi
+        exit "$rc"
