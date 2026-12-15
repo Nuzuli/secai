@@ -7,6 +7,8 @@ as the compatibility signal.
 
 ## [Unreleased]
 
+## [v0.4.0] — 2026-12-15
+
 ### Added — GitHub Action for the workflow audit (no count change)
 
 - `action.yml` (composite): runs `tools/gha_workflow_audit.py` on a
